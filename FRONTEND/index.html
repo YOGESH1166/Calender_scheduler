@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>FlowCal — Daily Planner</title>
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+
+<style>
+:root{
+  --bg:#f7f9fc; --card:#ffffff; --text:#1f2937; --muted:#6b7280;
+  --primary:#6366f1; --booked:#fb7185; --free:#34d399;
+  --border:#e5e7eb;
+}
+.dark{
+  --bg:#0b1020; --card:#121733; --text:#e5e7eb; --muted:#9ca3af;
+  --primary:#8b5cf6; --booked:#f43f5e; --free:#22c55e; --border:#1f2937;
+}
+*{box-sizing:border-box}
+body{
+  margin:0; font-family:Inter,system-ui,Segoe UI,Arial,sans-serif;
+  background:linear-gradient(180deg,#eef2ff,var(--bg));
+  color:var(--text);
+}
+header{
+  display:flex; align-items:center; justify-content:space-between;
+  padding:14px 18px; background:linear-gradient(90deg,var(--primary),#818cf8);
+  color:#fff; box-shadow:0 10px 25px rgba(0,0,0,.15);
+}
+header .title{font-weight:700}
+header button{
+  background:rgba(255,255,255,.2); border:0; color:#fff;
+  padding:8px 12px; border-radius:10px; cursor:pointer
+}
+
+.app{display:grid; grid-template-columns:320px 1fr; height:calc(100vh - 60px)}
+.sidebar{
+  background:rgba(255,255,255,.6); backdrop-filter:blur(10px);
+  border-right:1px solid var(--border); padding:16px
+}
+.month{font-weight:700; margin-bottom:8px}
+.grid{display:grid; grid-template-columns:repeat(7,1fr); gap:6px}
+.day{
+  padding:10px; border-radius:10px; text-align:center; cursor:pointer;
+  color:var(--muted)
+}
+.day:hover{background:#e8edff}
+.day.active{background:var(--primary); color:#fff; box-shadow:0 8px 18px rgba(99,102,241,.4)}
+
+.main{padding:18px}
+.topbar{display:flex; align-items:center; gap:10px; margin-bottom:10px}
+.tabs button{
+  border:1px solid var(--border); background:var(--card); color:var(--text);
+  padding:8px 12px; border-radius:10px; cursor:pointer
+}
+.tabs button.active{background:var(--primary); color:#fff; border-color:transparent}
+
+.timeline{
+  position:relative; height:720px; background:var(--card);
+  border-radius:18px; box-shadow:0 20px 40px rgba(0,0,0,.08);
+  padding-left:78px; overflow:hidden
+}
+.hour{
+  height:30px; border-top:1px dashed var(--border); position:relative;
+  font-size:12px; color:var(--muted)
+}
+.hour span{position:absolute; left:-64px; top:-7px}
+
+.block{
+  position:absolute; left:90px; right:16px; border-radius:12px;
+  padding:8px 10px; color:#fff; font-size:13px;
+  box-shadow:0 10px 22px rgba(0,0,0,.2); animation:fade .2s ease
+}
+.block.booked{background:linear-gradient(135deg,var(--booked),#fda4af)}
+.block.free{
+  background:linear-gradient(135deg,var(--free),#6ee7b7); color:#064e3b;
+  animation:glow 3s infinite
+}
+
+@keyframes glow{
+  0%{box-shadow:0 0 6px rgba(52,211,153,.4)}
+  50%{box-shadow:0 0 16px rgba(52,211,153,.7)}
+  100%{box-shadow:0 0 6px rgba(52,211,153,.4)}
+}
+@keyframes fade{from{opacity:0; transform:translateY(6px)} to{opacity:1}}
+
+.panel{
+  margin-top:12px; background:var(--card); border-radius:16px;
+  padding:12px; display:grid; grid-template-columns:1fr 1fr 2fr auto; gap:8px
+}
+.panel input, .panel button{
+  padding:8px; border-radius:10px; border:1px solid var(--border)
+}
+.panel button{background:var(--primary); color:#fff; border:0; cursor:pointer}
+
+.hidden{display:none}
+.list{margin-top:10px}
+.item{padding:8px; border-left:4px solid var(--booked); background:#0000; margin-bottom:6px}
+.freeItem{border-left-color:var(--free)}
+</style>
+</head>
+
+<body>
+<header>
+  <div class="title">✨ FlowCal — Your Day, Beautifully Planned</div>
+  <button id="toggleTheme">Dark / Light</button>
+</header>
+
+<div class="app">
+  <!-- LEFT: MONTH -->
+  <aside class="sidebar">
+    <div class="month">January 2026</div>
+    <div class="grid" id="month"></div>
+  </aside>
+
+  <!-- RIGHT -->
+  <main class="main">
+    <div class="topbar">
+      <div id="selectedDate" style="font-weight:700">Select a date</div>
+      <div class="tabs">
+        <button class="active" data-tab="add">Add Entry</button>
+        <button data-tab="avail">Availability</button>
+      </div>
+    </div>
+
+    <!-- SCREEN 1 -->
+    <section id="add">
+      <div class="timeline" id="timeline"></div>
+      <div class="panel">
+        <input type="time" id="start" />
+        <input type="time" id="end" />
+        <input type="text" id="title" placeholder="Task title" />
+        <button id="addBtn">Add</button>
+      </div>
+    </section>
+
+    <!-- SCREEN 2 -->
+    <section id="avail" class="hidden">
+      <div class="timeline" id="availTimeline"></div>
+      <div class="list" id="lists"></div>
+    </section>
+  </main>
+</div>
+
+<script>
+/* ---------- State & Persistence ---------- */
+const API_BASE = "http://localhost:8000/api/tasks";
+let tasks = {};
+let currentDate = null;
+
+/* ---------- Calendar (Month) ---------- */
+const monthEl = document.getElementById("month");
+for(let d=1; d<=31; d++){
+  const el=document.createElement("div");
+  el.className="day"; el.textContent=d;
+  el.onclick=()=>selectDate(d, el);
+  monthEl.appendChild(el);
+}
+async function selectDate(d, el) {
+  currentDate = `2026-01-${String(d).padStart(2,"0")}`;
+  document.getElementById("selectedDate").textContent = currentDate;
+  document.querySelectorAll(".day").forEach(x => x.classList.remove("active"));
+  el.classList.add("active");
+
+  // Fetch tasks from backend
+  try {
+    const res = await fetch(`${API_BASE}/tasks?date=${currentDate}`);
+    tasks[currentDate] = await res.json(); // store fetched tasks
+  } catch (err) {
+    console.error("Failed to fetch tasks:", err);
+    tasks[currentDate] = []; // fallback to empty
+  }
+
+  renderAdd();
+  renderAvail();
+}
+
+
+/* ---------- Timeline Base ---------- */
+function baseTimeline(container){
+  container.innerHTML="";
+  for(let h=0; h<24; h++){
+    const row=document.createElement("div");
+    row.className="hour";
+    row.innerHTML=`<span>${String(h).padStart(2,"0")}:00</span>`;
+    container.appendChild(row);
+  }
+}
+
+/* ---------- Screen 1: Add Entry ---------- */
+const timeline=document.getElementById("timeline");
+baseTimeline(timeline);
+
+// Drag-to-create
+let dragStart = null;
+timeline.addEventListener("mousedown", e => {
+  dragStart = Math.floor(e.offsetY / 30);
+});
+timeline.addEventListener("mouseup", async e => {
+  if (!currentDate || dragStart === null) return;
+  const end = Math.floor(e.offsetY / 30);
+  if (end > dragStart) {
+    await addTask(`${dragStart}:00`, `${end}:00`, "New Task");
+  }
+   dragStart = null;
+});
+
+// Add task via form button
+document.getElementById("addBtn").onclick = async () => {
+  if (!currentDate) return alert("Select a date");
+  const s = start.value, e = end.value, t = title.value.trim();
+  if (!s || !e || s >= e || !t) return alert("Invalid input");
+  await addTask(s, e, t);
+};
+
+// Save task to backend and update UI
+async function addTask(s, e, t) {
+  tasks[currentDate] = tasks[currentDate] || [];
+  try {
+    const res = await fetch(`${API_BASE}/tasks`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ date: currentDate, start: s, end: e, title: t })
+    });
+    if (!res.ok) throw new Error("Failed to save task");
+    const savedTask = await res.json();
+    tasks[currentDate].push(savedTask);
+  } catch(err) {
+    console.error("Failed to save task:", err);
+    // fallback if backend fails
+    tasks[currentDate].push({ start: s, end: e, title: t });
+  }
+
+  renderAdd();
+  renderAvail();
+}
+
+function renderAdd(){
+  baseTimeline(timeline);
+  (tasks[currentDate]||[]).forEach(t=>{
+    const b=document.createElement("div");
+    b.className="block booked";
+    b.style.top=(parseInt(t.start)*30)+"px";
+    b.style.height=((parseInt(t.end)-parseInt(t.start))*30)+"px";
+    b.textContent=`${t.title} (${t.start}-${t.end})`;
+    timeline.appendChild(b);
+  });
+}
+
+/* ---------- Screen 2: Availability ---------- */
+const availTL = document.getElementById("availTimeline");
+const lists = document.getElementById("lists");
+baseTimeline(availTL);
+
+// Fetch tasks from backend and render availability
+async function renderAvail() {
+  if (!currentDate) return;
+
+  // Fetch tasks for current date from backend
+  try {
+    const res = await fetch(`${API_BASE}/tasks?date=${currentDate}`);
+    if (!res.ok) throw new Error("Failed to fetch tasks");
+    tasks[currentDate] = await res.json(); // save tasks from backend
+  } catch (err) {
+    console.error("Failed to fetch tasks:", err);
+    tasks[currentDate] = tasks[currentDate] || []; // fallback to local
+  }
+
+  // Render timeline and lists
+  baseTimeline(availTL);
+  lists.innerHTML = "";
+
+  const day = (tasks[currentDate] || []).slice().sort((a, b) => a.start.localeCompare(b.start));
+  let last = "00:00";
+
+  day.forEach(t => {
+    if (t.start > last) addFree(last, t.start);
+    addBooked(t);
+    last = t.end;
+  });
+
+  if (last < "24:00") addFree(last, "24:00");
+  if (!day.length) addFree("00:00", "24:00");
+}
+
+function addBooked(t){
+  const b = document.createElement("div");
+  b.className = "block booked";
+  b.style.top = (parseInt(t.start) * 30) + "px";
+  b.style.height = ((parseInt(t.end) - parseInt(t.start)) * 30) + "px";
+  b.textContent = `${t.title} (${t.start}-${t.end})`;
+  availTL.appendChild(b);
+
+  const li = document.createElement("div");
+  li.className = "item"; 
+  li.textContent = `BOOKED ${t.start}-${t.end}: ${t.title}`;
+  lists.appendChild(li);
+}
+
+function addFree(s, e){
+  const f = document.createElement("div");
+  f.className = "block free";
+  f.style.top = (parseInt(s) * 30) + "px";
+  f.style.height = ((parseInt(e) - parseInt(s)) * 30) + "px";
+  f.textContent = `FREE ${s}-${e}`;
+  availTL.appendChild(f);
+
+  const li = document.createElement("div");
+  li.className = "item freeItem"; 
+  li.textContent = `FREE ${s}-${e}`;
+  lists.appendChild(li);
+}
+
+
+/* ---------- Tabs ---------- */
+document.querySelectorAll(".tabs button").forEach(b=>{
+  b.onclick=()=>{
+    document.querySelectorAll(".tabs button").forEach(x=>x.classList.remove("active"));
+    b.classList.add("active");
+    document.getElementById("add").classList.toggle("hidden", b.dataset.tab!=="add");
+    document.getElementById("avail").classList.toggle("hidden", b.dataset.tab!=="avail");
+  };
+});
+
+/* ---------- Theme ---------- */
+const root=document.documentElement;
+const themeBtn=document.getElementById("toggleTheme");
+const savedTheme=localStorage.getItem("flowcal_theme");
+if(savedTheme==="dark") root.classList.add("dark");
+themeBtn.onclick=()=>{
+  root.classList.toggle("dark");
+  localStorage.setItem("flowcal_theme", root.classList.contains("dark")?"dark":"light");
+};
+</script>
+</body>
+</html>
